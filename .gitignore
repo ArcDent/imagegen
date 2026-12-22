@@ -1,0 +1,13 @@
+.DS_Store
+*.log
+.local/
+node_modules/
+claude-plugin/.claude-plugin/types/
+
+# 工作流过程文件
+/TODOLIST.md
+/TODOLIST-DONE.md
+/todolist-done/
+/openspec/
+/待办/
+/HANDOFF.md

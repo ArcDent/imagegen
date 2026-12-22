@@ -1,0 +1,40 @@
+{
+  "name": "imagegen",
+  "version": "0.1.0",
+  "description": "给 Claude Code 加一个生图工具：说一句话就能出图、改图，用你自己的 OpenAI 兼容图片接口",
+  "author": { "name": "ArcDent" },
+  "license": "MIT",
+  "engines": { "claude-code": ">=2.1.355" },
+  "userConfig": {
+    "baseUrl": {
+      "type": "string",
+      "title": "接口地址",
+      "description": "OpenAI 兼容图片接口的网址，例如 https://image.example.com，带不带 /v1 都行"
+    },
+    "apiKey": {
+      "type": "string",
+      "title": "密钥",
+      "description": "接口的 API Key，存进系统凭据，不写入 settings.json",
+      "sensitive": true
+    },
+    "model": {
+      "type": "string",
+      "title": "模型名",
+      "description": "接口支持的图片模型",
+      "default": "gpt-image-2"
+    },
+    "quality": {
+      "type": "string",
+      "title": "默认质量",
+      "description": "没有特别要求时用的质量，越高越慢也越贵",
+      "options": ["auto", "low", "medium", "high"],
+      "default": "auto"
+    },
+    "outputDir": {
+      "type": "string",
+      "title": "图片目录",
+      "description": "没有指定保存路径的图存在这里，按会话分文件夹",
+      "default": "~/.claude/generated-images"
+    }
+  }
+}

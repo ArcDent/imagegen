@@ -1,0 +1,8 @@
+{
+  "name": "imagegen",
+  "description": "在 Claude Code 里直接生成和修改图片",
+  "owner": { "name": "ArcDent" },
+  "plugins": [
+    { "name": "imagegen", "source": "./claude-plugin" }
+  ]
+}
