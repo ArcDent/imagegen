@@ -3,6 +3,12 @@
   "description": "在 Claude Code 里直接生成和修改图片",
   "owner": { "name": "ArcDent" },
   "plugins": [
-    { "name": "imagegen", "source": "./claude-plugin" }
+    {
+      "name": "imagegen",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/ArcDent/imagegen/releases/latest/download/imagegen.zip"
+      }
+    }
   ]
 }

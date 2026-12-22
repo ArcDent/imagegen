@@ -1,9 +1,10 @@
 {
   "name": "imagegen",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "给 Claude Code 加一个生图工具：说一句话就能出图、改图，用你自己的 OpenAI 兼容图片接口",
   "author": { "name": "ArcDent" },
   "license": "MIT",
+  "repository": "https://github.com/ArcDent/imagegen",
   "engines": { "claude-code": ">=2.1.355" },
   "userConfig": {
     "baseUrl": {

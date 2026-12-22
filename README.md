@@ -20,11 +20,14 @@
 
 ## 安装
 
-把仓库下载到本机，然后执行：
+```sh
+claude plugin install imagegen --marketplace ArcDent/imagegen
+```
+
+装到的是最新发布的版本。以后更新也是一行：
 
 ```sh
-claude plugin marketplace add <仓库目录>
-claude plugin install imagegen@imagegen
+claude plugin update imagegen@imagegen
 ```
 
 ## 填写接口地址和密钥
@@ -107,4 +110,13 @@ claude plugin test claude-plugin
 claude plugin validate --strict claude-plugin
 ```
 
-测试用本机的假接口，不消耗额度。
+测试用本机的假接口，不消耗额度。想在 Claude Code 里试没发布的改动，用 `claude --plugin-dir claude-plugin` 启动。
+
+发版时先把改动推上去，再推一个 `v` 开头的标签：
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub 会自动跑测试、打包并建 Release，建好之后用户就能装到新版本。版本号以标签为准，`plugin.json` 里的 `0.0.0-dev` 只是占位，不用改。

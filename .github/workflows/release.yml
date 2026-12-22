@@ -1,0 +1,66 @@
+# 推送 v 开头的 tag（如 v0.1.0）时：跑测试，把插件打成压缩包，建 GitHub Release
+# 市场清单里写的下载地址永远指向最新 Release 的 imagegen.zip，所以没打 tag 的改动不会到用户手里
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# 一次只跑一个发布，后推的 tag 排队
+concurrency:
+  group: release
+  queue: max
+
+jobs:
+  # 外部依赖只在这一段运行，这一段没有发布权限
+  test:
+    name: 测试和打包
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      # README 承诺的最低版本
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 18
+
+      # 仓库里的版本号只是占位，发布的版本以 tag 为准。tag 不是 v1.2.3 这样的写法就在这里停下
+      - name: 按 tag 写版本号
+        run: |
+          grep -xE 'v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}' <<< "$GITHUB_REF_NAME"
+          jq --arg version "${GITHUB_REF_NAME#v}" '.version = $version' claude-plugin/.claude-plugin/plugin.json > plugin.json
+          mv plugin.json claude-plugin/.claude-plugin/plugin.json
+
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate --strict claude-plugin
+      - run: claude plugin test claude-plugin
+      - run: node --test test/*.test.mjs
+
+      # 只装入库的文件，测试时生成的不带
+      - name: 打包
+        working-directory: claude-plugin
+        run: git ls-files | zip ../imagegen.zip -@
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin
+          path: imagegen.zip
+
+  github-release:
+    name: 建 GitHub Release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin
+
+      - run: gh release create "$GITHUB_REF_NAME" imagegen.zip --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
