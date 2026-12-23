@@ -91,8 +91,11 @@ function fit({ width = 1, height = 1 }: Saved, columns: number) {
 async function pictures($: EngineInterface, surface: string, images: Saved[]) {
   if (images.some(image => image.mediaType !== 'image/png')) return []
   if (surface === 'terminal') {
-    const terminal = `${await $.env.get('TERM')} ${await $.env.get('TERM_PROGRAM')}`
-    return /ghostty|kitty/i.test(terminal) ? images.map(({ path }) => ({ file: path, format: 'png' as const })) : []
+    // 后台会话里认不出终端，而且 Claude Code 默认不画图，所以只看用户有没有打开这个开关。
+    const canDraw = await $.env.get('CLAUDE_JOB_DIR')
+      ? await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES') === '1'
+      : /ghostty|kitty/i.test(`${await $.env.get('TERM')} ${await $.env.get('TERM_PROGRAM')}`)
+    return canDraw ? images.map(({ path }) => ({ file: path, format: 'png' as const })) : []
   }
   if (surface !== 'desktop' || images.reduce((sum, image) => sum + image.size, 0) > DESKTOP_LIMIT) return []
   return Promise.all(images.map(async ({ path }) => ({ png: (await $.fs.read(path, { as: 'bytes' })).base64 })))
@@ -137,8 +140,9 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {sources.length > 0 && (
           <Box gap={gap}>
+            {/* 画不出来时会显示 alt。路径在下面已经有了，这里留空。 */}
             {sources.map((source, i) => (
-              <Image source={source} {...fit(images[i]!, Math.min(MAX_COLUMNS, room))} alt={images[i]!.path} />
+              <Image source={source} {...fit(images[i]!, Math.min(MAX_COLUMNS, room))} alt=" " />
             ))}
           </Box>
         )}
