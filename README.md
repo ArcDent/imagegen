@@ -55,6 +55,11 @@ claude plugin update imagegen@imagegen
 - **没说路径**：存进 `~/.claude/generated-images/`，每个会话一个文件夹，不会自动清理
 - **说了路径**：存到你说的位置，只支持 `.png`；已有同名文件时，存成 `hero-v2.png`
 - **对话里**：Ghostty、kitty 和 Claude 桌面版直接显示图片，其他终端显示路径
+- **后台会话里**：默认只显示路径。想在 Ghostty 或 kitty 里看到图，把下面这项加进 `~/.claude/settings.json`，之后新开的后台会话就会显示。后台会话认不出你用的是哪种终端，换不支持图片的终端接入时，图的位置会变成方框
+
+  ```json
+  { "env": { "CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "1" } }
+  ```
 
 ## 费用
 

@@ -160,6 +160,20 @@ describe('在对话里显示', () => {
     await ui.unmount()
   })
 
+  const background: [string, Record<string, string>, number][] = [
+    ['没打开开关时只显示路径', GHOSTTY, 0],
+    ['打开开关就画图，不看终端名', { TERM: 'xterm-256color', CLAUDE_CODE_FORCE_TERMINAL_IMAGES: '1' }, 1],
+  ]
+  for (const [name, env, count] of background) {
+    test(`后台会话里${name}`, FILLED, async ($, on) => {
+      world(on, { env: { ...env, CLAUDE_JOB_DIR: '/jobs/a' } })
+      const ui = await mount($, 'terminal', { images: [image('/out/a.png')], notes: [] })
+      expect((await ui.findAll({ type: 'Image' })).map(i => i.props.alt)).toEqual(Array(count).fill(' '))
+      expect(await ui.find({ type: 'Text', text: /\/out\/a\.png/ })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
   test('桌面版用图片数据画，合计超过 2 MiB 只显示路径', FILLED, async ($, on) => {
     world(on)
     const small = await mount($, 'desktop', { images: [image('/out/a.png', MIB)], notes: [] })
