@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const SCRIPT = new URL('../claude-plugin/scripts/imagegen.mjs', import.meta.url).pathname
 const KEY = 'test-key-not-real'
@@ -58,11 +60,11 @@ afterEach(async () => {
 })
 
 /** 跑一次脚本。timing 把排队和超时缩短到测试能等的长度。 */
-async function run({ config, ...input } = {}) {
+async function run({ config, timing, ...input } = {}) {
   const child = spawn(process.execPath, [SCRIPT], { cwd })
   child.stdin.end(JSON.stringify({
     config: { baseUrl: base, apiKey: KEY, model: 'gpt-image-2', quality: 'auto', outputDir, ...config },
-    sessionId: 's1', prompt: '一只杯子', timing: { delays: [10], queueLimit: 60, timeout: 400 }, ...input,
+    sessionId: 's1', prompt: '一只杯子', timing: { delays: [10], queueLimit: 60, timeout: 400, reconnects: [10, 10], ...timing }, ...input,
   }))
   let out = '', err = ''
   child.stdout.on('data', text => out += text)
@@ -83,6 +85,7 @@ describe('参数检查', () => {
     '保存路径不是 png': [{ output_path: 'public/hero.jpg' }, /\.png/],
     '输入图不存在': [{ images: [{ path: 'none.png' }] }, /none\.png/],
     '输入图格式不支持': [{ images: [{ path: 'note.txt' }] }, /PNG、JPEG.*WebP/],
+    '密钥混进中文': [{ config: { apiKey: '密钥：test' } }, /密钥里有.*\/plugin configure imagegen@imagegen/],
     '接口地址不是网址': [{ config: { baseUrl: 'image.a-j.app' } }, /https:\/\//],
   }
   for (const [name, [input, message]] of Object.entries(cases)) {
@@ -172,8 +175,8 @@ describe('失败处理', () => {
     '密钥失效': [fail(401, `密钥无效：${KEY}`), /密钥无效.*\/plugin configure imagegen@imagegen/s],
     '地址填成了普通网站': [{ body: '<html>Welcome</html>' }, /不是 JSON.*\/plugin configure imagegen@imagegen/s],
     '跳转': [{ status: 302, headers: { location: 'https://example.com/' }, body: '' }, /跳转/],
-    '连接中断': ['drop', /可能已经扣费/],
-    '超时': ['hang', /可能已经扣费/],
+    '连接中断': ['drop', /可能已经扣费.*由用户决定/],
+    '超时': ['hang', /可能已经扣费.*由用户决定/],
   }
   for (const [name, [reply, message]] of Object.entries(once)) {
     test(`${name}时只请求一次并说明原因`, async () => {
@@ -185,11 +188,48 @@ describe('失败处理', () => {
     })
   }
 
-  test('连不上接口时不说可能扣费', async () => {
+  test('没连上接口时自动重连，连上后发出的请求完整', async () => {
+    const image = png(1, 1, 'mug')
+    await writeFile(path.join(cwd, 'a.png'), image)
+    const { port } = server.address()
     await new Promise(done => server.close(done))
-    const { error } = await run()
-    assert.match(error, /连不上/)
-    assert.doesNotMatch(error, /扣费/)
+    const running = run({ images: [{ path: 'a.png' }], timing: { reconnects: Array(300).fill(20) } })
+    await sleep(800)
+    await new Promise(done => server.listen(port, '127.0.0.1', done))
+    const { images, error } = await running
+    assert.equal(error, undefined)
+    assert.equal(images.length, 1)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].form.get('prompt'), '一只杯子')
+    assert.deepEqual(Buffer.from(await requests[0].form.get('image').arrayBuffer()), image)
+  })
+
+  test('一直连不上时到次数为止，说明没有扣费', async () => {
+    let connections = 0
+    // 代理连不上节点时就是这样：先接下连接，等 TLS 握手时再断开。
+    const proxy = createTcpServer(socket => {
+      connections++
+      socket.on('error', () => {}).once('data', () => socket.destroy())
+    })
+    await new Promise(done => proxy.listen(0, '127.0.0.1', done))
+    const { error } = await run({ config: { baseUrl: `https://127.0.0.1:${proxy.address().port}` } })
+    proxy.close()
+    assert.match(error, /连不上接口.*试了 3 次.*没有扣费/)
+    assert.equal(connections, 3)
+  })
+
+  test('输入图传到一半断开时不重试', async () => {
+    let connections = 0
+    const half = createTcpServer(socket => {
+      connections++
+      socket.on('error', () => {}).once('data', () => socket.destroy())
+    })
+    await new Promise(done => half.listen(0, '127.0.0.1', done))
+    await writeFile(path.join(cwd, 'big.png'), png(1, 1, 'x'.repeat(30_000_000)))
+    const { error } = await run({ config: { baseUrl: `http://127.0.0.1:${half.address().port}` }, images: [{ path: 'big.png' }] })
+    half.close()
+    assert.match(error, /可能已经扣费/)
+    assert.equal(connections, 1)
   })
 })
 

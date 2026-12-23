@@ -1,5 +1,6 @@
 // 向图片接口发请求并保存图片。标准输入收一份 JSON，标准输出写一行 JSON：
 // 成功是 { images, notes }，失败是 { error }。密钥只从标准输入进来，不会出现在输出里。
+import { subscribe } from 'node:diagnostics_channel'
 import { constants } from 'node:fs'
 import { access, mkdir, open, readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -10,7 +11,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 const CONFIGURE = '/plugin configure imagegen@imagegen'
 const EXTENSIONS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' }
 // Node 自带的 fetch 等响应最多 5 分钟，再长也没用。
-const TIMING = { delays: [5_000, 10_000, 20_000, 30_000], queueLimit: 180_000, timeout: 300_000 }
+const TIMING = { delays: [5_000, 10_000, 20_000, 30_000], queueLimit: 180_000, timeout: 300_000, reconnects: [1_000, 3_000] }
+
+// 没连上接口时，Node 自带的 fetch 会在这个通道上通知。这时请求还没发出去，重发不会重复扣费。
+let isUnreachable = false
+subscribe('undici:client:connectError', () => { isUnreachable = true })
 
 /** 原因已经写清楚、可以直接给用户看的失败。 */
 class Problem extends Error {}
@@ -33,7 +38,8 @@ function resolvePath(file) {
   return path.resolve(file.replace(/^~(?=\/|$)/, homedir()))
 }
 
-function checkParams({ prompt, n, size, quality, output_path }) {
+function checkParams({ config, prompt, n, size, quality, output_path }) {
+  if (/[^\x21-\x7e]/.test(config.apiKey.trim())) throw new Problem(`密钥里有空格、中文或全角字符，多半是粘贴时带进去的。执行 ${CONFIGURE} 重新填写。`)
   if (!prompt?.trim()) throw new Problem('缺少提示词。')
   if (!Number.isInteger(n) || n < 1 || n > 4) throw new Problem('一次只能出 1 到 4 张图。')
   if (!/^(auto|\d+x\d+)$/.test(size)) throw new Problem(`尺寸「${size}」写法不对，要写 auto 或 1536x1024 这样的「宽x高」。`)
@@ -61,7 +67,7 @@ async function checkWritable(dir) {
   }
 }
 
-async function request(root, { config, prompt, n, size, quality }, files, timeout) {
+async function request(root, { config, prompt, n, size, quality }, files, { timeout, reconnects }) {
   const fields = { model: config.model, prompt, n, size, quality }
   const headers = { Authorization: `Bearer ${config.apiKey}` }
   let body
@@ -73,14 +79,18 @@ async function request(root, { config, prompt, n, size, quality }, files, timeou
     body = JSON.stringify(fields)
     headers['Content-Type'] = 'application/json'
   }
-  try {
-    const response = await fetch(`${root}/images/${files.length ? 'edits' : 'generations'}`,
-      { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(timeout) })
-    return { status: response.status, retryAfter: Number(response.headers.get('retry-after')), text: await response.text() }
-  } catch (e) {
-    const reason = e.cause?.code ?? e.cause?.message ?? e.message
-    if (/^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN)$/.test(e.cause?.code)) throw new Problem(`连不上接口 ${root}（${reason}）。`)
-    throw new Problem(`请求发出后${e.name === 'TimeoutError' ? '等太久没有结果' : '连接断了'}（${reason}）。接口可能已经出图，这次可能已经扣费，没有自动重试。`)
+  for (let attempt = 0; ; attempt++) {
+    isUnreachable = false
+    try {
+      const response = await fetch(`${root}/images/${files.length ? 'edits' : 'generations'}`,
+        { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(timeout) })
+      return { status: response.status, retryAfter: Number(response.headers.get('retry-after')), text: await response.text() }
+    } catch (e) {
+      const reason = e.cause?.code ?? e.cause?.message ?? e.message
+      if (!isUnreachable) throw new Problem(`请求发出后${e.name === 'TimeoutError' ? '等太久没有结果' : '连接断了'}（${reason}）。接口可能已经出图，这次可能已经扣费。先告诉用户，由用户决定要不要再试。`)
+      if (attempt === reconnects.length) throw new Problem(`连不上接口 ${root}（${reason}），试了 ${attempt + 1} 次。请求没有发出，没有扣费。`)
+      await sleep(reconnects[attempt])
+    }
   }
 }
 
@@ -103,11 +113,12 @@ function failure({ status, text }) {
   return new Problem(`接口报错 ${status}：${message}`)
 }
 
-/** 只有「请求太多」会重试，那时接口还没开始出图；别的失败重试可能重复扣费。 */
+/** 接口回了话以后，只有「请求太多」会重试，那时接口还没开始出图；别的失败重试可能重复扣费。 */
 async function generate(root, input, files) {
-  const { delays, queueLimit, timeout } = { ...TIMING, ...input.timing }
+  const timing = { ...TIMING, ...input.timing }
+  const { delays, queueLimit } = timing
   for (let attempt = 0, waited = 0; ; attempt++) {
-    const reply = await request(root, input, files, timeout)
+    const reply = await request(root, input, files, timing)
     if (reply.status >= 200 && reply.status < 300) return parseImages(reply.text)
     const problem = failure(reply)
     const delay = reply.retryAfter > 0 ? reply.retryAfter * 1000 : delays[Math.min(attempt, delays.length - 1)]
