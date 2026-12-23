@@ -15,25 +15,30 @@ type Input = {
 type Saved = { path: string, mediaType: string, size: number, width?: number, height?: number }
 type Output = { images: Saved[], notes: string[] }
 
+// 平时 Claude 只看到工具名和这一句，用到时才加载下面的说明和参数。
+const WHEN_TO_USE = '用户要照片、插画、海报、头图、贴图这类位图，或要改图（包括贴进对话的图）时直接用，不用先弹窗选路线。图表、流程图、SVG 图标用代码画。'
+
 const DESCRIPTION = [
-  '用图片模型画新图，或修改已有的图，保存成 PNG 文件。',
-  '用户要照片、插画、海报、头图、贴图这类位图，或者要改图时，直接用它。图表、流程图、SVG 图标用代码画更合适。',
-  '每次调用都消耗用户的接口额度：用户没要图时不要自己出；图不满意时先说明问题，由用户决定要不要重出。',
-  '第一次用之前先看 imagegen:imagegen 这个 skill。',
+  '用图片模型画新图或改图，存到本地。每次调用都花用户的接口额度，用户没要图时先问。',
+  '不支持透明背景和蒙版，用户要时直接说明，再给替代做法。',
+  '装了 foreman 时，它流程里的定稿图、背景板、参考图也用本工具出，存到项目里的绝对路径。',
 ].join('\n')
 
 const SCHEMA = {
   type: 'object',
   properties: {
-    prompt: { type: 'string', description: '提示词。保留用户说的全部细节；图里要出现的文字逐字写出；改图时写明只改哪里、其余不变。' },
+    prompt: {
+      type: 'string',
+      description: '提示词。保留用户说的全部细节；说得笼统时可以补构图和光线，不加没提到的人物、品牌和标语。图里的文字逐字写进引号并写明位置，不要文字就写「无文字、无水印」。改图要写明只改哪里、哪些保持不变。多张输入图用 Image 1、Image 2 指代，写明各自的用途。',
+    },
     images: {
       type: 'array', items: { type: 'string' },
-      description: '输入图，按顺序对应提示词里的 Image 1、Image 2。本地图片写路径；用户贴在对话里的图写 pasted:1（最近一张）、pasted:2（再前一张）。不给就是画新图。',
+      description: '输入图，按顺序对应 Image 1、Image 2；不给就是画新图。本地图写路径，支持 PNG、JPEG、WebP；贴在对话里的图写 pasted:1（最近一张）、pasted:2（再前一张）。',
     },
-    n: { type: 'integer', minimum: 1, maximum: 4, description: '同一句提示词出几张备选图，默认 1。只在用户要多张时才加。内容不同的图要分开调用。' },
-    size: { type: 'string', description: '「宽x高」，例如 1024x1024、1536x1024（横）、1024x1536（竖）；不给就是 auto。' },
-    quality: { type: 'string', enum: ['auto', 'low', 'medium', 'high'], description: '不给就用用户配置的默认质量。用户没要求时不要给。' },
-    output_path: { type: 'string', description: '保存路径，以 .png 结尾，相对路径从工作目录算起。图要放进项目时才给；不给就存到图片目录。同名文件不会被覆盖。' },
+    n: { type: 'integer', minimum: 1, maximum: 4, description: '同一句提示词出几张备选，默认 1，用户要多张才加。内容不同的图分开调用。' },
+    size: { type: 'string', description: '宽x高，不给就由接口决定。横版 1536x1024 或 2048x1152，竖版 1024x1536，方形 1024x1024。其他尺寸的宽高要是 16 的倍数，最长边不超过 3840，长宽比不超过 3:1。' },
+    quality: { type: 'string', enum: ['auto', 'low', 'medium', 'high'], description: '用户要求草稿或高清时才给，不给就用用户配置的默认值。' },
+    output_path: { type: 'string', description: '图要放进项目时才给，以 .png 结尾，例如 public/hero.png；不给就存进图片目录。重名时自动加 -v2，以返回的路径为准。' },
   },
   required: ['prompt'],
 }
@@ -71,6 +76,7 @@ async function describe($: EngineInterface, { images, notes }: Output) {
     if (file) blocks.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: file.base64 } })
     else lines.push(`${image.path} 没有附在这里，用 Read 查看。`)
   }
+  lines.push('先看图：有明显问题就告诉用户哪里不对，由用户决定要不要重出，不要自己重试。')
   return [{ type: 'text', text: lines.join('\n') }, ...blocks]
 }
 
@@ -96,7 +102,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({
       name: 'image_gen', title: '生图', description: DESCRIPTION, inputSchema: SCHEMA,
-      isDeferred: false, isConcurrencySafe: true,
+      isDeferred: true, whenToUse: WHEN_TO_USE, isConcurrencySafe: true,
     })
     return next(e)
   })

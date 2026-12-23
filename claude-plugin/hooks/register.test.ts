@@ -19,7 +19,7 @@ function world(on: On, { reply = { images: [image('/out/a.png')], notes: [] }, m
   reply?: unknown, messages?: unknown[], env?: Record<string, string>
 } = {}) {
   const spawned: { argv: readonly string[], input: string }[] = []
-  const tools: { name: string, isDeferred?: unknown }[] = []
+  const tools: { name: string, isDeferred?: unknown, whenToUse?: string }[] = []
   mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
@@ -45,10 +45,12 @@ const call = async ($: Engine, input: Record<string, unknown> = {}) =>
 const complaint = (answer: { text?: string, deny?: string }) => answer.deny ?? answer.text ?? ''
 
 describe('调用', () => {
-  test('工具一开始就在工具列表里', FILLED, async ($, on) => {
+  test('工具用到时才加载，平时只带一句什么时候用', FILLED, async ($, on) => {
     const { tools } = world(on)
     await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-    expect(tools.map(t => [t.name, t.isDeferred])).toEqual([['image_gen', false]])
+    expect(tools.map(t => [t.name, t.isDeferred])).toEqual([['image_gen', true]])
+    // 超过 400 个字符引擎会丢掉它，Claude 就只能看到工具名。
+    expect(tools[0]!.whenToUse).toMatch(/^.{1,400}$/)
   })
 
   test('配置和参数从标准输入交给脚本，命令行里没有密钥', FILLED, async ($, on) => {
@@ -109,7 +111,7 @@ describe('结果', () => {
     // 真实引擎不接受对象形式的 result，这里的假引擎不检查。
     expect(typeof result).toBe('string')
     expect(content.map(b => b.type)).toEqual(['text', 'image', 'image'])
-    for (const part of ['/out/a.png', '2048x1152', '/out/b.png', '少了 1 张']) expect(content[0]!.text).toContain(part)
+    for (const part of ['/out/a.png', '2048x1152', '/out/b.png', '少了 1 张', '由用户决定']) expect(content[0]!.text).toContain(part)
     expect(content[1]!.source!.data).toBe(bytes('/out/a.png'))
   })
 
